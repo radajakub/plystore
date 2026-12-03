@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 
 - `scripts/server.sh files-off` (a copy pass that must copy nothing, then the store configurations without `also_read`)

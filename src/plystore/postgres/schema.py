@@ -43,10 +43,120 @@ def _type(kind: str) -> TypeEngine:
 
 UNMAPPED = mapping.Table("unmapped", None, {"data": mapping.JSON, "text": mapping.STR})
 UNMAPPED_LINES = mapping.Table("unmapped_lines", None, {"data": mapping.JSON}, log=True)
+STATS_TABLES = ("stats_matchups", "stats_games", "stats_steps", "stats_training_runs")
 
 
 def definitions(formats: tuple[mapping.Format, ...] = FORMATS) -> dict[str, mapping.Table]:
     return {**mapping.tables(formats), UNMAPPED.name: UNMAPPED, UNMAPPED_LINES.name: UNMAPPED_LINES}
+
+
+def _add_stats_tables(metadata: MetaData) -> None:
+    # Derived precomputed statistics per matchup, game, step and training run: populated by plybench-stats (and plyagents) so readers (web, analysis)
+    # get summary metrics and confidence intervals in one fast query while still reading raw games and steps from the same schema.
+    Table(
+        "stats_matchups",
+        metadata,
+        Column("folder", KEY, primary_key=True),
+        Column("experiment", Text, nullable=False),
+        Column("game_config", Text, nullable=False),
+        Column("game_type", Text, nullable=False),
+        Column("parent_game_type", Text, nullable=True),
+        Column("is_obfuscation", Boolean, nullable=False),
+        Column("is_solvable", Boolean, nullable=False),
+        Column("game_params", JSONB(none_as_null=True), nullable=True),
+        Column("i_config", Text, nullable=False),
+        Column("o_config", Text, nullable=False),
+        Column("i_player_hash", Text, nullable=True),
+        Column("o_player_hash", Text, nullable=True),
+        Column("i_player_type", Text, nullable=False),
+        Column("o_player_type", Text, nullable=False),
+        Column("i_player_params", JSONB(none_as_null=True), nullable=True),
+        Column("o_player_params", JSONB(none_as_null=True), nullable=True),
+        Column("i_provider", Text, nullable=True),
+        Column("i_model", Text, nullable=True),
+        Column("i_model_key", Text, nullable=True),
+        Column("i_thinking_enabled", Boolean, nullable=False),
+        Column("i_reasoning_effort", Text, nullable=True),
+        Column("o_provider", Text, nullable=True),
+        Column("o_model", Text, nullable=True),
+        Column("o_model_key", Text, nullable=True),
+        Column("o_thinking_enabled", Boolean, nullable=False),
+        Column("o_reasoning_effort", Text, nullable=True),
+        Column("n_games", Integer, nullable=False),
+        Column("total_moves", Integer, nullable=False),
+        Column("i_llm_calls", Integer, nullable=False),
+        Column("i_input_tokens", BigInteger, nullable=False),
+        Column("i_output_tokens", BigInteger, nullable=False),
+        Column("i_cost_usd", Double, nullable=True),
+        Column("o_llm_calls", Integer, nullable=False),
+        Column("o_input_tokens", BigInteger, nullable=False),
+        Column("o_output_tokens", BigInteger, nullable=False),
+        Column("o_cost_usd", Double, nullable=True),
+        Column("win_rate", Double, nullable=True),
+        Column("draw_rate", Double, nullable=True),
+        Column("loss_rate", Double, nullable=True),
+        Column("fail_rate", Double, nullable=True),
+        Column("score", Double, nullable=True),
+        Column("optimality_rate", Double, nullable=True),
+        Column("optimality_rate_non_trivial", Double, nullable=True),
+        Column("regret", Double, nullable=True),
+        Column("recognition_rate", Double, nullable=True),
+        Column("input_tokens_per_move", Double, nullable=True),
+        Column("input_tokens_n", Integer, nullable=True),
+        Column("output_tokens_per_move", Double, nullable=True),
+        Column("output_tokens_n", Integer, nullable=True),
+        Column("metrics", JSONB(none_as_null=True), nullable=False),
+        Column("source_n_games", Integer, nullable=False),
+        Column("stats_version", Integer, nullable=False),
+        Column("computed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+        Index("stats_matchups_experiment", "experiment"),
+        Index("stats_matchups_game_opp", "game_config", "o_config"),
+        Index("stats_matchups_i_model", "i_model_key"),
+    )
+    Table(
+        "stats_games",
+        metadata,
+        Column("folder", KEY, ForeignKey("stats_matchups.folder", ondelete="CASCADE"), primary_key=True),
+        Column("game_round", BigInteger, primary_key=True),
+        Column("total_moves", Integer, nullable=False),
+        Column("total_input_tokens", Integer, nullable=False),
+        Column("total_output_tokens", Integer, nullable=False),
+        Column("input_tokens_per_move", JSONB(none_as_null=True), nullable=True),
+        Column("output_tokens_per_move", JSONB(none_as_null=True), nullable=True),
+        Column("optimality_rate", JSONB(none_as_null=True), nullable=True),
+        Column("optimality_rate_non_trivial", JSONB(none_as_null=True), nullable=True),
+        Column("regret", JSONB(none_as_null=True), nullable=True),
+    )
+    Table(
+        "stats_steps",
+        metadata,
+        Column("folder", KEY, ForeignKey("stats_matchups.folder", ondelete="CASCADE"), primary_key=True),
+        Column("game_round", BigInteger, primary_key=True),
+        Column("seq", Integer, primary_key=True),
+        Column("state_class", Text, nullable=True),
+        Column("is_trivial", Boolean, nullable=True),
+        Column("is_optimal", Boolean, nullable=True),
+        Column("regret", Double, nullable=True),
+    )
+    Table(
+        "stats_training_runs",
+        metadata,
+        Column("folder", KEY, primary_key=True),
+        Column("experiment", Text, nullable=False),
+        Column("game_config", Text, nullable=False),
+        Column("trainee_config", Text, nullable=False),
+        Column("trainer_config", Text, nullable=False),
+        Column("training_config", Text, nullable=False),
+        Column("replicate", Integer, nullable=False),
+        Column("n_epochs", Integer, nullable=False),
+        Column("total_games", Integer, nullable=False),
+        Column("metrics", JSONB(none_as_null=True), nullable=False),
+        Column("source_n_games", Integer, nullable=False),
+        Column("stats_version", Integer, nullable=False),
+        Column("computed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+        Index("stats_training_runs_experiment", "experiment"),
+        Index("stats_training_runs_game", "game_config"),
+    )
 
 
 def build(formats: tuple[mapping.Format, ...] = FORMATS) -> MetaData:
@@ -75,6 +185,8 @@ def build(formats: tuple[mapping.Format, ...] = FORMATS) -> MetaData:
             else:
                 indexes.append(Index(f"{table.name}_key", "key", unique=not table.log))
             indexes.append(Index(f"{table.name}_folder", "folder"))
+            if table.name == "games":
+                indexes.append(Index("games_folder_round", "folder", "game_round"))
         else:
             columns += [Column("parent_id", BigInteger, ForeignKey(f"{table.parent}.id", ondelete="CASCADE"), nullable=False), Column("position", Integer, nullable=False)]
             if table.part:
@@ -83,6 +195,7 @@ def build(formats: tuple[mapping.Format, ...] = FORMATS) -> MetaData:
         columns += [Column(name, _type(kind), nullable=not (table.parent is not None and name in table.by)) for name, kind in table.columns.items()]
         columns.append(Column("extra", JSONB(none_as_null=True)))
         Table(table.name, metadata, *columns, *indexes)
+    _add_stats_tables(metadata)
     return metadata
 
 

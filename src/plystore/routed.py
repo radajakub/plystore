@@ -101,3 +101,27 @@ class RoutedStore:
                 narrower = route.prefix if under(route.prefix, prefix) else prefix
                 gone += route.store.delete(narrower)
         return gone
+
+    def _stats_backend(self) -> Any:
+        # Derived statistics live in the default ('') route's backend (PostgresStore in production, MemoryStore in tests).
+        default = next(route.store for route in self.routes if route.prefix == "")
+        if not hasattr(default, "upsert_matchup_stats"):
+            raise RuntimeError(f"default store {type(default).__name__} does not support derived stats tables")
+        return default
+
+    def upsert_matchup_stats(
+        self,
+        matchup: Mapping[str, Any],
+        games: Sequence[Mapping[str, Any]] = (),
+        steps: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
+        self._stats_backend().upsert_matchup_stats(matchup, games, steps)
+
+    def upsert_training_run_stats(self, run: Mapping[str, Any]) -> None:
+        self._stats_backend().upsert_training_run_stats(run)
+
+    def delete_matchup_stats(self, folder: str) -> int:
+        return self._stats_backend().delete_matchup_stats(folder)
+
+    def stale_matchup_folders(self, *, experiment: str | None = None, stats_version: int = 1, benchmarks_only: bool = True) -> list[str]:
+        return self._stats_backend().stale_matchup_folders(experiment=experiment, stats_version=stats_version, benchmarks_only=benchmarks_only)

@@ -15,6 +15,7 @@ from plystore import mapping
 from plystore.formats import FORMATS, find
 from plystore.keys import JSON, LOG, DocumentExists, check, check_prefix, kind
 from plystore.postgres import migrations
+from plystore.postgres import stats as pg_stats
 from plystore.postgres.schema import METADATA, UNMAPPED, UNMAPPED_LINES, definitions
 from plystore.store import check_log, check_prefix_to_delete, encode, encode_record
 
@@ -162,10 +163,16 @@ class PostgresStore:
             self._insert(conn, [(key, row) for row in rows])
 
     def delete(self, prefix: str) -> int:
-        check_prefix_to_delete(check_prefix(prefix))
+        clean = check_prefix(prefix)
+        check_prefix_to_delete(clean)
         records = self.tables["records"]
+        stats_matchups = self.tables["stats_matchups"]
+        stats_training_runs = self.tables["stats_training_runs"]
         with self.engine.begin() as conn:
-            return conn.execute(delete(records).where(_under(records.c.key, prefix))).rowcount
+            # Derived stats under the prefix are removed too (stats_matchups cascades to stats_games and stats_steps).
+            conn.execute(delete(stats_matchups).where(_under(stats_matchups.c.folder, clean)))
+            conn.execute(delete(stats_training_runs).where(_under(stats_training_runs.c.folder, clean)))
+            return conn.execute(delete(records).where(_under(records.c.key, clean))).rowcount
 
     # --- reading ---
 
@@ -280,6 +287,25 @@ class PostgresStore:
         names = ", ".join(f'"{name}"' for name in self.tables)
         with self.engine.begin() as conn:
             conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+
+    # --- derived statistics ---
+
+    def upsert_matchup_stats(
+        self,
+        matchup: Mapping[str, Any],
+        games: Sequence[Mapping[str, Any]] = (),
+        steps: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
+        pg_stats.upsert_matchup_stats(self.engine, matchup, games, steps)
+
+    def upsert_training_run_stats(self, run: Mapping[str, Any]) -> None:
+        pg_stats.upsert_training_run_stats(self.engine, run)
+
+    def delete_matchup_stats(self, folder: str) -> int:
+        return pg_stats.delete_matchup_stats(self.engine, folder)
+
+    def stale_matchup_folders(self, *, experiment: str | None = None, stats_version: int = 1, benchmarks_only: bool = True) -> list[str]:
+        return pg_stats.stale_matchup_folders(self.engine, experiment=experiment, stats_version=stats_version, benchmarks_only=benchmarks_only)
 
 
 def _under(column: Any, prefix: str) -> Any:

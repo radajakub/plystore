@@ -31,6 +31,9 @@ SCHEMAS=(plybench plyagents)
 # and plyagents_auto, the website's); plystore migrates and imports only SCHEMAS
 BACKUP_SCHEMAS=(plybench plyagents plyagents_auto ops auto website)
 # the dumps kept after each nightly dump (scripts/prune.sh): the newest of each of the last KEEP_DAILY days and of each of the last KEEP_WEEKLY weeks
+# schemas written while backup-check runs (the autonomous agent's control, runs and transcripts): it compares their row counts only, as the rows
+# changed since the dump would differ (the nightly dump itself is one snapshot of each schema)
+LIVE_SCHEMAS=(auto)
 KEEP_DAILY=2
 KEEP_WEEKLY=1
 STORES=(plybench:plybench plybench_analysis:plybench plyagents:plyagents)
@@ -230,18 +233,24 @@ import() {
 }
 
 backup_check() {
-  local found database dump same
+  # every schema is restored and compared, also after one fails; the scratch database goes after each schema and when the check stops
+  local found database dump mode failed=()
   found=$(postgres)
   "$HERE/scripts/backup.sh" "$found" "$PLYSTORE_BACKUPS" "${BACKUP_SCHEMAS[@]}"
   database="plystore_restore_check_$(date -u +%Y%m%d%H%M%S)"
+  trap 'docker exec "$found" dropdb -U plystore --if-exists "$database" >/dev/null 2>&1 || true' EXIT
   for schema in "${BACKUP_SCHEMAS[@]}"; do
     dump=$(ls -t "$PLYSTORE_BACKUPS/$schema-"*.dump | head -1)
-    "$HERE/scripts/restore.sh" "$found" "$dump" "$database"
-    same=0
-    "$HERE/scripts/compare.sh" "$found" "$schema" plystore "$database" || same=$?
-    docker exec "$found" dropdb -U plystore "$database"
-    [ "$same" = 0 ] || fail "the restored $schema differs from the live one"
+    mode=""
+    [[ " ${LIVE_SCHEMAS[*]} " == *" $schema "* ]] && mode=counts
+    if "$HERE/scripts/restore.sh" "$found" "$dump" "$database"; then
+      "$HERE/scripts/compare.sh" "$found" "$schema" plystore "$database" $mode || failed+=("$schema")
+    else
+      failed+=("$schema (restore failed)")
+    fi
+    docker exec "$found" dropdb -U plystore --if-exists "$database"
   done
+  [ ${#failed[@]} -eq 0 ] || fail "the restored data differs from the live one, or did not restore: ${failed[*]}"
   say "backups restore to the same data"
 }
 

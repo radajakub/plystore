@@ -8,8 +8,9 @@ LOG = "log"
 TEXT = "text"
 
 
-class DocumentExists(Exception):
-    # a write-once document is there already (put without replace, put_many)
+class DocumentExists(FileExistsError):
+    # a write-once document is there already (put without replace, put_many); a FileExistsError, as plybench's RecordExists is, so a writer catches
+    # either store's with `except FileExistsError` without depending on the other package
     pass
 
 

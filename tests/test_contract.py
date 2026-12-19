@@ -41,6 +41,9 @@ def test_a_document_is_written_once_unless_replaced(store: Store) -> None:
     store.put("results/x/metadata.json", {"completed": [1]})
     with pytest.raises(DocumentExists):
         store.put("results/x/metadata.json", {"completed": [1, 2]})
+    # plybench's writers catch it as a FileExistsError, the base its own FileStore's RecordExists shares
+    with pytest.raises(FileExistsError):
+        store.put("results/x/metadata.json", {"completed": [1, 2]})
     store.put("results/x/metadata.json", {"completed": [1, 2]}, replace=True)
     assert store.get("results/x/metadata.json") == {"completed": [1, 2]}
 

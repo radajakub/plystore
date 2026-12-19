@@ -238,7 +238,8 @@ backup_check() {
   found=$(postgres)
   "$HERE/scripts/backup.sh" "$found" "$PLYSTORE_BACKUPS" "${BACKUP_SCHEMAS[@]}"
   database="plystore_restore_check_$(date -u +%Y%m%d%H%M%S)"
-  trap 'docker exec "$found" dropdb -U plystore --if-exists "$database" >/dev/null 2>&1 || true' EXIT
+  # the trap runs when the script exits (a failure, ^C); it may run after this function's locals are gone, so it checks they are set
+  trap '[ -n "${found:-}" ] && [ -n "${database:-}" ] && docker exec "$found" dropdb -U plystore --if-exists "$database" >/dev/null 2>&1; true' EXIT
   for schema in "${BACKUP_SCHEMAS[@]}"; do
     dump=$(ls -t "$PLYSTORE_BACKUPS/$schema-"*.dump | head -1)
     mode=""
@@ -250,6 +251,7 @@ backup_check() {
     fi
     docker exec "$found" dropdb -U plystore --if-exists "$database"
   done
+  trap - EXIT
   [ ${#failed[@]} -eq 0 ] || fail "the restored data differs from the live one, or did not restore: ${failed[*]}"
   say "backups restore to the same data"
 }

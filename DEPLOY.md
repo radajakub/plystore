@@ -43,6 +43,16 @@ refused until it passes. A repository not cloned on the server is printed with t
 - The password exists only in the two secrets; the database's folder and the dumps sit beside the ply folder
   (`PLYSTORE_DATA`, `PLYSTORE_BACKUPS` to put them elsewhere).
 
+## Backups and settings
+
+- The nightly dump holds every schema of the database: plystore's (`plybench`, `plyagents`) and the others (`plyagents_auto`, `ops`, `auto`, `website`; `BACKUP_SCHEMAS` in the script).
+  `scripts/server.sh setup` writes its crontab line and, after asking, replaces an older one; `backup-check` restores and compares all of these schemas.
+- After a dump that succeeded, `scripts/prune.sh` keeps the newest dump of each of the last 2 days and of the last week before the current one (`KEEP_DAILY`, `KEEP_WEEKLY`) and deletes the others.
+  A night whose dump fails deletes nothing; `scripts/prune.sh --dry-run <folder> 2 1` shows what it would delete.
+  Copy the dumps off the server (the rsync line above) to keep older ones.
+- Postgres' settings are in the stack file (`command`: `shared_buffers`, `work_mem`, `maintenance_work_mem`, `effective_cache_size`), with a larger `/dev/shm` for parallel queries.
+  `scripts/server.sh update-stack` applies the file with no job running: Postgres restarts and is down for a few seconds.
+
 ## Updating plystore later
 
 A plystore release cascades from the ply folder (`make release REPO=plystore VERSION=X.Y.Z`): plybench relocks and is
@@ -107,4 +117,4 @@ needs `copy(postgres, files)` from Python (not yet a command). After `slim-plyda
 
 ## Later (you)
 
-- Prune old dumps.
+- Copy the dumps off the server regularly: the server keeps only the last 2 days and 1 week (Backups and settings).

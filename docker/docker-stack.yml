@@ -11,6 +11,18 @@
 services:
   postgres:
     image: postgres:16-alpine
+    # kamino has 7.6 GB of memory shared with plyservice and its jobs: a quarter of it for Postgres' buffers (the default 128 MB is meant for a small
+    # machine), more memory per sort and aggregation, and for vacuum and index builds; applied by scripts/server.sh update-stack
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - work_mem=32MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - effective_cache_size=4GB
     environment:
       POSTGRES_USER: plystore
       POSTGRES_DB: plystore
@@ -19,6 +31,11 @@ services:
       - type: bind
         source: ${PLYSTORE_DATA:-/mnt/HC_Volume_103899209/plystore}
         target: /var/lib/postgresql/data
+      # Docker gives a container 64 MB of /dev/shm, where Postgres keeps the shared memory of parallel queries; too little for larger work_mem
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 536870912
     secrets:
       - plystore_db_password
     networks:

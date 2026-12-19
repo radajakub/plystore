@@ -7,6 +7,7 @@
 #   scripts/server.sh migrate       create and upgrade the schemas (after `make deploy RUNNER=1`: in the runner, with plybench's environment)
 #   scripts/server.sh import        migrate, copy what runs keep from plydata into Postgres, then copy again: the second pass must copy nothing
 #   scripts/server.sh backup-check  a dump of every schema, one restored into a new database and compared table by table
+#   scripts/server.sh update-stack  apply docker/docker-stack.yml (Postgres' settings) to the running stack: the database restarts (no job running)
 #   scripts/server.sh switch        the store configurations (new results go to Postgres), then the import again for what was written meanwhile
 #   scripts/server.sh files-off     once every file is in Postgres (a copy pass that copies nothing), the configurations without also_read
 #   scripts/server.sh slim-plydata  after files-off: what was imported removed from plydata (git rm, one commit, pushed by plyservice)
@@ -26,6 +27,12 @@ NETWORK=plystore
 STACK=plystore
 # one schema per data folder; each repository writes into the schema of the folder it writes to (plybench_analysis analyses plydata/plybench)
 SCHEMAS=(plybench plyagents)
+# what the nightly dump and backup-check hold: plystore's schemas and the other schemas of the database (plyservice's ops, the autonomous agent's auto
+# and plyagents_auto, the website's); plystore migrates and imports only SCHEMAS
+BACKUP_SCHEMAS=(plybench plyagents plyagents_auto ops auto website)
+# the dumps kept after each nightly dump (scripts/prune.sh): the newest of each of the last KEEP_DAILY days and of each of the last KEEP_WEEKLY weeks
+KEEP_DAILY=2
+KEEP_WEEKLY=1
 STORES=(plybench:plybench plybench_analysis:plybench plyagents:plyagents)
 # what runs keep in the store, per data folder; logs, review pages, provider batch state and experiments/exploration stay files
 IMPORTED='experiments/benchmarks experiments/training results analysis/*/reasoning/annotations.jsonl analysis/*/reasoning/consistency.jsonl analysis/*/reasoning/decisions.jsonl analysis/*/reasoning/responses analysis/*/reasoning/codebook*.json'
@@ -43,7 +50,8 @@ ask() {
   read -r -p "$1 [y/N] " answer </dev/tty
   [ "$answer" = y ] || [ "$answer" = Y ]
 }
-container() { docker ps -qf "name=$1" 2>/dev/null | head -1 || true; }
+# a running container of a service, by its exact name (a task is <service>.<slot>.<id>): name=plyservice_runner alone also matches plyservice_runner_auto
+container() { docker ps -qf "name=^$1[.]" 2>/dev/null | head -1 || true; }
 postgres() {
   local found
   found=$(container "${STACK}_postgres")
@@ -92,7 +100,13 @@ status() {
   for pair in "${STORES[@]}"; do
     [ -f "$PLY_HOST_ROOT/.plyservice/stores/${pair%%:*}.toml" ] && say "store:        ${pair%%:*} in Postgres" || say "store:        ${pair%%:*} as files (scripts/server.sh switch)"
   done
-  crontab -l 2>/dev/null | grep -qF "$HERE/scripts/backup.sh" && say "nightly dump: in the crontab" || say "nightly dump: MISSING (scripts/server.sh setup)"
+  if [ "$(crontab -l 2>/dev/null | grep -F "$HERE/scripts/backup.sh" || true)" = "$(backup_line)" ]; then
+    say "nightly dump: in the crontab (${BACKUP_SCHEMAS[*]}; keeps $KEEP_DAILY daily, $KEEP_WEEKLY weekly)"
+  elif crontab -l 2>/dev/null | grep -qF "$HERE/scripts/backup.sh"; then
+    say "nightly dump: in the crontab, but not the current line (scripts/server.sh setup replaces it)"
+  else
+    say "nightly dump: MISSING (scripts/server.sh setup)"
+  fi
 }
 
 setup() {
@@ -128,15 +142,42 @@ setup() {
     [ -n "$(container "${STACK}_postgres")" ] || fail "Postgres did not start: docker service ps ${STACK}_postgres"
     say "Postgres is up"
   fi
-  local line="15 3 * * * $HERE/scripts/backup.sh \$(docker ps -qf name=${STACK}_postgres) $PLYSTORE_BACKUPS ${SCHEMAS[*]} >> $PLYSTORE_BACKUPS/backup.log 2>&1"
-  if ! crontab -l 2>/dev/null | grep -qF "$HERE/scripts/backup.sh" && ask "add the nightly dump (03:15) to your crontab?"; then
+  local line current
+  line=$(backup_line)
+  current=$(crontab -l 2>/dev/null | grep -F "$HERE/scripts/backup.sh" || true)
+  local question="add the nightly dump (03:15) to your crontab"
+  [ -n "$current" ] && question="replace the nightly dump in your crontab (now: $current) with"
+  if [ "$current" != "$line" ] && ask "$question: $line ?"; then
     (
-      crontab -l 2>/dev/null || true
+      crontab -l 2>/dev/null | grep -vF "$HERE/scripts/backup.sh" || true
       echo "$line"
     ) | crontab -
-    say "nightly dump added; copy $PLYSTORE_BACKUPS off this machine (e.g. rsync from the laptop)"
+    say "nightly dump set; copy $PLYSTORE_BACKUPS off this machine (e.g. rsync from the laptop) before the pruning deletes old dumps"
   fi
   say "next: make deploy RUNNER=1 (laptop), then scripts/server.sh import"
+}
+
+backup_line() {
+  # the crontab line of the nightly dump: every schema of BACKUP_SCHEMAS, then the pruning, only when the dump succeeded (a failed night deletes nothing)
+  echo "15 3 * * * $HERE/scripts/backup.sh \$(docker ps -qf 'name=^${STACK}_postgres[.]') $PLYSTORE_BACKUPS ${BACKUP_SCHEMAS[*]} >> $PLYSTORE_BACKUPS/backup.log 2>&1 && $HERE/scripts/prune.sh $PLYSTORE_BACKUPS $KEEP_DAILY $KEEP_WEEKLY >> $PLYSTORE_BACKUPS/backup.log 2>&1"
+}
+
+update_stack() {
+  # Postgres' settings live in the stack file (command); a deploy of the stack applies them, which restarts the database (stop-first)
+  [ -n "$(container "${STACK}_postgres")" ] || fail "the Postgres stack is not running: scripts/server.sh setup"
+  ask "no job running? apply $HERE/docker/docker-stack.yml (Postgres restarts; the database is down for a few seconds)?" || exit 0
+  PLYSTORE_DATA=$PLYSTORE_DATA docker stack deploy -c "$HERE/docker/docker-stack.yml" "$STACK"
+  local found=""
+  sleep 5
+  for _ in $(seq 60); do
+    found=$(container "${STACK}_postgres")
+    [ -n "$found" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$found")" = healthy ] && break
+    sleep 2
+  done
+  [ -n "$found" ] || fail "Postgres did not come back: docker service ps ${STACK}_postgres"
+  for setting in shared_buffers work_mem maintenance_work_mem effective_cache_size; do
+    say "$setting: $(docker exec "$found" psql -U plystore -d plystore -tAc "SHOW $setting")"
+  done
 }
 
 migrate() {
@@ -191,9 +232,9 @@ import() {
 backup_check() {
   local found database dump same
   found=$(postgres)
-  "$HERE/scripts/backup.sh" "$found" "$PLYSTORE_BACKUPS" "${SCHEMAS[@]}"
+  "$HERE/scripts/backup.sh" "$found" "$PLYSTORE_BACKUPS" "${BACKUP_SCHEMAS[@]}"
   database="plystore_restore_check_$(date -u +%Y%m%d%H%M%S)"
-  for schema in "${SCHEMAS[@]}"; do
+  for schema in "${BACKUP_SCHEMAS[@]}"; do
     dump=$(ls -t "$PLYSTORE_BACKUPS/$schema-"*.dump | head -1)
     "$HERE/scripts/restore.sh" "$found" "$dump" "$database"
     same=0
@@ -305,6 +346,7 @@ case "${1:-}" in
   migrate) migrate ;;
   import) RUNNER=$(runner) && import ;;
   backup-check) backup_check ;;
+  update-stack) update_stack ;;
   switch) switch ;;
   files-off) files_off ;;
   slim-plydata) slim_plydata ;;

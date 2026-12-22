@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from collections import defaultdict
@@ -17,7 +18,7 @@ from plystore.keys import JSON, LOG, DocumentExists, check, check_prefix, kind
 from plystore.postgres import migrations
 from plystore.postgres import stats as pg_stats
 from plystore.postgres.schema import METADATA, UNMAPPED, UNMAPPED_LINES, definitions
-from plystore.store import check_log, check_prefix_to_delete, encode, encode_record
+from plystore.store import check_log, check_prefix_to_delete, encode, encode_record, unholdable
 
 # The Store over typed tables in one schema of a PostgreSQL database (the repo's: plybench, plyagents, plybench_analysis). Each record is split
 # by its format (formats/) into rows and rebuilt from them on read, as the round trip checks (plystore-check); a record no format keeps is kept
@@ -85,7 +86,10 @@ class PostgresStore:
             self._insert(conn, list(rows.items()))
 
     def _document(self, key: str, value: Any) -> mapping.Row:
-        encode(key, value)  # the checks every backend makes: suffix and type, NaN and infinities, NUL and lone surrogates
+        text = encode(key, value)  # the checks every backend makes: suffix and type, NaN and infinities, NUL and lone surrogates in text
+        if kind(key) == JSON and unholdable(value):
+            # jsonb and text columns hold neither NUL nor lone surrogates: the document whole, as its JSON text, where they are escapes (read back by _value)
+            return mapping.Row(UNMAPPED.name, {"text": text})
         fmt = find(key)
         if fmt is not None and not fmt.log and (row := mapping.split(fmt, value)) is not None:
             return row
@@ -221,6 +225,9 @@ class PostgresStore:
 
     def _value(self, key: str, table: str, row: mapping.Row) -> Any:
         if table in (UNMAPPED.name, UNMAPPED_LINES.name):
+            if kind(key) == JSON and "data" not in row.values and "text" in row.values:
+                # a JSON document jsonb could not hold, kept as its JSON text (_document)
+                return json.loads(row.values["text"])
             return row.values.get("data" if kind(key) in (JSON, LOG) else "text")
         if WHOLE in row.extra and len(row.extra) == 1 and not row.values:
             return row.extra[WHOLE]

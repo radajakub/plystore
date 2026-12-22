@@ -107,22 +107,38 @@ def test_appends_from_threads_never_interleave(store: Store) -> None:
 
 
 def test_what_a_database_cannot_hold_is_refused_everywhere(store: Store) -> None:
-    for value in [{"x": float("nan")}, {"x": float("inf")}, {"x": "a\x00b"}, {"x": object()}]:
+    for value in [{"x": float("nan")}, {"x": float("inf")}, {"x": object()}]:
         with pytest.raises(ValueError):
             store.put("results/x/game_1.json", value)
     with pytest.raises(ValueError):
         store.append("results/log.jsonl", {"x": float("nan")})
     with pytest.raises(ValueError):
         store.put("results/x/notes.md", {"not": "text"})
-    # NUL and lone surrogates, in values, keys, lists, logs and text documents
-    for value in [{"x": "\ud800"}, {"k\x00": 1}, {"x": ["a", {"y": "\udfff"}]}]:
-        with pytest.raises(ValueError, match="NUL"):
-            store.put("results/x/game_1.json", value)
+    # NUL and lone surrogates in logs and text documents (no column holds them)
     with pytest.raises(ValueError, match="NUL"):
         store.append("results/log.jsonl", {"x": "a\x00b"})
     with pytest.raises(ValueError, match="NUL"):
         store.put("results/x/notes.md", "a\ud83d")
     assert store.keys() == []
+
+
+def test_a_json_document_with_nul_or_a_lone_surrogate_reads_back_exactly(store: Store) -> None:
+    # a model's output can hold them (a Qwen trace had a NUL): kept, in Postgres as the document's JSON text, also where a format would split it
+    values = {
+        "results/x/game_1.json": {"steps": [{"data": {"reasoning_trace": "use \x00? no"}}], "seed": 1},
+        "analysis/t/run/cell/sample_0.json": {"x": "\ud800", "k\x00": ["a", {"y": "\udfff"}], "n": 1.5},
+    }
+    for key, value in values.items():
+        store.put(key, value)
+        assert store.get(key) == value
+    assert store.get_many(list(values)) == values
+    store.put("results/x/game_1.json", {"seed": 2}, replace=True)
+    assert store.get("results/x/game_1.json") == {"seed": 2}
+    store.put_many({"analysis/t/run/cell/sample_1.json": {"x": "a\x00b"}, "analysis/t/run/cell/sample_2.json": {"x": "plain"}})
+    assert store.get_many(["analysis/t/run/cell/sample_1.json", "analysis/t/run/cell/sample_2.json"]) == {
+        "analysis/t/run/cell/sample_1.json": {"x": "a\x00b"},
+        "analysis/t/run/cell/sample_2.json": {"x": "plain"},
+    }
 
 
 def test_text_that_only_looks_like_nul_or_a_surrogate_is_kept(store: Store) -> None:

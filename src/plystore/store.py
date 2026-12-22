@@ -7,7 +7,9 @@ from typing import Any, Protocol
 from plystore.keys import JSON, LOG, kind
 
 # The interface every writer and reader uses. One contract for every backend (tests/test_contract.py): a value a backend accepts, every backend
-# accepts; so what Postgres cannot hold (NaN, infinities, the NUL character, lone surrogates) is refused everywhere, and a run never learns it only after a switch.
+# accepts; so what JSON or Postgres cannot hold is refused everywhere, and a run never learns it only after a switch: NaN and infinities, and the NUL
+# character and lone surrogates in a text document or a log line. A JSON document with NUL or a lone surrogate is kept (a model's output can hold them):
+# Postgres keeps it whole as its JSON text, where they are escapes (\u0000, \ud800), and reads it back exactly.
 
 
 class Store(Protocol):
@@ -50,14 +52,15 @@ class Store(Protocol):
         ...
 
 
-def _bad_text(value: Any) -> bool:
-    # a str Postgres cannot hold: the NUL character, or a lone surrogate (valid in JSON's \u escapes, not in UTF-8)
+def unholdable(value: Any) -> bool:
+    # a str, anywhere in the value (keys too), that Postgres cannot hold as text or jsonb: the NUL character, or a lone surrogate (valid in JSON's \u
+    # escapes, not in UTF-8)
     if isinstance(value, str):
         return "\x00" in value or not value.isascii() and any(0xD800 <= ord(char) <= 0xDFFF for char in value)
     if isinstance(value, dict):
-        return any(_bad_text(k) or _bad_text(v) for k, v in value.items())
+        return any(unholdable(k) or unholdable(v) for k, v in value.items())
     if isinstance(value, list):
-        return any(_bad_text(item) for item in value)
+        return any(unholdable(item) for item in value)
     return False
 
 
@@ -71,13 +74,13 @@ def encode(key: str, value: Any) -> str:
             text = json.dumps(value, allow_nan=False)
         except (TypeError, ValueError) as error:
             raise ValueError(f"{key}: not storable JSON ({error})") from error
-    elif isinstance(value, str):
-        text = value
-    else:
+        # json.dumps writes NUL and lone surrogates as escapes: the text holds neither, so every backend keeps such a document
+        return text
+    if not isinstance(value, str):
         raise ValueError(f"{key} is text: give a str, not {type(value).__name__}")
-    if _bad_text(value):
-        raise ValueError(f"{key}: contains the NUL character or a lone surrogate, which the database cannot hold")
-    return text
+    if unholdable(value):
+        raise ValueError(f"{key}: contains the NUL character or a lone surrogate, which the database cannot hold in a text document")
+    return value
 
 
 def decode(key: str, text: str) -> Any:
@@ -97,8 +100,8 @@ def encode_record(key: str, record: Any) -> str:
         line = json.dumps(record, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as error:
         raise ValueError(f"{key}: not storable JSON ({error})") from error
-    if _bad_text(record):
-        raise ValueError(f"{key}: contains the NUL character or a lone surrogate, which the database cannot hold")
+    if unholdable(record):
+        raise ValueError(f"{key}: contains the NUL character or a lone surrogate, which the database cannot hold in a log line")
     return line
 
 

@@ -37,8 +37,11 @@ LIVE_SCHEMAS=(auto)
 KEEP_DAILY=2
 KEEP_WEEKLY=1
 STORES=(plybench:plybench plybench_analysis:plybench plyagents:plyagents)
-# what runs keep in the store, per data folder; logs, review pages, provider batch state and experiments/exploration stay files
-IMPORTED='experiments/benchmarks experiments/training results analysis/*/reasoning/annotations.jsonl analysis/*/reasoning/consistency.jsonl analysis/*/reasoning/decisions.jsonl analysis/*/reasoning/responses analysis/*/reasoning/codebook*.json'
+# what runs keep in the store, per data folder; logs, review pages, provider batch state and experiments/exploration stay files; the testbed's runs
+# (plyagents-testbed: one folder per run beside reasoning/, its job logs), the archived results and the replays of the two-arm bandit are in it too
+IMPORTED='experiments/benchmarks experiments/training results analysis/*/reasoning/annotations.jsonl analysis/*/reasoning/consistency.jsonl analysis/*/reasoning/decisions.jsonl analysis/*/reasoning/responses analysis/*/reasoning/codebook*.json analysis/tac_actor_checks/* archive/2026-11-13-tac analysis/tac_bandit_two_arm/replay_apply'
+# paths an IMPORTED pattern names that stay files (the testbed's job logs)
+EXCLUDED='analysis/tac_actor_checks/reasoning'
 YES=0
 
 say() { printf '%s\n' "$*"; }
@@ -199,6 +202,7 @@ for pair in ${STORES[*]}; do
   cd /ply/plydata/\$folder
   for p in $IMPORTED; do
     [ -e \"\$p\" ] || continue
+    case \" $EXCLUDED \" in *\" \$p \"*) continue ;; esac
     echo \"== \$folder \$p\"
     /ply/plybench/.venv/bin/plystore-copy /ply/plydata/\$folder /ply/.plyservice/import/\$folder.toml --target-root /ply/plydata/\$folder --prefix \"\$p\"
   done
@@ -308,8 +312,9 @@ slim_plydata() {
     folders+=("$folder")
     # a pattern names files or folders: both forms, as a glob that names a folder does not match what is in it
     for pattern in "${imported[@]}"; do specs+=(":(glob)$folder/$pattern" ":(glob)$folder/$pattern/**"); done
-    # but not the links' own .keep (written below)
+    # but not the links' own .keep (written below), nor what stays files (a plain pathspec names a folder and what is in it)
     specs+=(":(exclude)$folder/experiments/.keep" ":(exclude)$folder/results/.keep")
+    for pattern in $EXCLUDED; do specs+=(":(exclude)$folder/$pattern"); done
   done
   count=$(git -C "$data" ls-files -- "${specs[@]}" | wc -l | tr -d ' ')
   [ "$count" != 0 ] || { say "plydata holds nothing the import copied"; return 0; }

@@ -58,7 +58,7 @@ refused until it passes. A repository not cloned on the server is printed with t
   3. On rci: `git clone git@github:radajakub/plystore.git /mnt/personal/$USER/ply/plystore`, and `~/.config/plystore-backups.env` (mode 600) with `export NTFY_URL=...` and `export NTFY_TOPIC=...`.
   4. On rci, a first run by hand: `/mnt/personal/$USER/ply/plystore/scripts/pull-backups.sh --dry-run plystore-backups: /mnt/personal/$USER/plystore-backups 7 4`, then without `--dry-run`.
   5. The daily run, e.g. 06:00 (after the server's 03:15 UTC dump): `. ~/.config/plystore-backups.env && /mnt/personal/$USER/ply/plystore/scripts/pull-backups.sh plystore-backups: /mnt/personal/$USER/plystore-backups 7 4 >> /mnt/personal/$USER/plystore-backups/pull.log 2>&1`, from `scrontab` (Slurm) or a crontab on the login node.
-  A restore of a copy: `scripts/restore.sh` into a local Postgres (`make up`).
+- A restore of a copy: `scripts/restore.sh` into a local Postgres (`make up`).
 - Postgres' settings are in the stack file (`command`: `shared_buffers`, `work_mem`, `maintenance_work_mem`, `effective_cache_size`), with a larger `/dev/shm` for parallel queries.
   `scripts/server.sh update-stack` applies the file with no job running: Postgres restarts and is down for a few seconds.
 

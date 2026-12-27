@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy the server's nightly dumps (scripts/backup.sh) to this machine, check that every schema's newest copy is recent, and prune the copies: the server
-# keeps only its newest dump, so the older ones live here (rci). Run it daily after the server's dump (03:15 UTC):
+# keeps only its newest dump, so the older ones live here (rci). The server starts it after each nightly dump, as a Slurm job (submit-pull-backups.sh):
 #   scripts/pull-backups.sh [--dry-run] <source> <folder> <daily> <weekly>
 # <source> is rsync's source of the server's dump folder, e.g. plystore-backups: (an ssh alias whose key the server restricts to reading that folder,
 # DEPLOY.md). Only finished dumps are copied (no .tmp, no logs), into a hidden folder first when a transfer breaks off, and nothing here is deleted

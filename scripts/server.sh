@@ -37,6 +37,9 @@ BACKUP_SCHEMAS=(plybench plyagents plyagents_auto ops auto website)
 LIVE_SCHEMAS=(auto)
 KEEP_DAILY=1
 KEEP_WEEKLY=0
+# the ssh alias whose key the cluster (rci) restricts to submitting the job that copies the dumps off the server (scripts/submit-pull-backups.sh); the
+# nightly line calls it after every dump, also a failed one, as the job's age check is what reports a missed dump. Empty: no copy is started
+PULL_TRIGGER=plystore-rci-trigger
 STORES=(plybench:plybench plybench_analysis:plybench plyagents:plyagents)
 # what runs keep in the store, per data folder; logs, review pages, provider batch state and experiments/exploration stay files; the testbed's runs
 # (plyagents-testbed: one folder per run beside reasoning/, its job logs), the archived results and the replays of the two-arm bandit are in it too
@@ -159,14 +162,17 @@ setup() {
       crontab -l 2>/dev/null | grep -vF "$HERE/scripts/backup.sh" || true
       echo "$line"
     ) | crontab -
-    say "nightly dump set; copy $PLYSTORE_BACKUPS off this machine (e.g. rsync from the laptop) before the pruning deletes old dumps"
+    say "nightly dump set; ${PULL_TRIGGER:+each night starts the copy through ssh $PULL_TRIGGER, }older dumps live off this machine (DEPLOY.md, Backups and settings)"
   fi
   say "next: make deploy RUNNER=1 (laptop), then scripts/server.sh import"
 }
 
 backup_line() {
-  # the crontab line of the nightly dump: every schema of BACKUP_SCHEMAS, then the pruning, only when the dump succeeded (a failed night deletes nothing)
-  echo "15 3 * * * $HERE/scripts/backup.sh \$(docker ps -qf 'name=^${STACK}_postgres[.]') $PLYSTORE_BACKUPS ${BACKUP_SCHEMAS[*]} >> $PLYSTORE_BACKUPS/backup.log 2>&1 && $HERE/scripts/prune.sh $PLYSTORE_BACKUPS $KEEP_DAILY $KEEP_WEEKLY >> $PLYSTORE_BACKUPS/backup.log 2>&1"
+  # the crontab line of the nightly dump: every schema of BACKUP_SCHEMAS, then the pruning, only when the dump succeeded (a failed night deletes nothing),
+  # then the copy off the server whatever the dump did (PULL_TRIGGER)
+  local trigger=""
+  [ -n "$PULL_TRIGGER" ] && trigger="; ssh -o BatchMode=yes $PULL_TRIGGER >> $PLYSTORE_BACKUPS/backup.log 2>&1"
+  echo "15 3 * * * $HERE/scripts/backup.sh \$(docker ps -qf 'name=^${STACK}_postgres[.]') $PLYSTORE_BACKUPS ${BACKUP_SCHEMAS[*]} >> $PLYSTORE_BACKUPS/backup.log 2>&1 && $HERE/scripts/prune.sh $PLYSTORE_BACKUPS $KEEP_DAILY $KEEP_WEEKLY >> $PLYSTORE_BACKUPS/backup.log 2>&1$trigger"
 }
 
 update_stack() {

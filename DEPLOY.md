@@ -50,14 +50,17 @@ refused until it passes. A repository not cloned on the server is printed with t
 - After a dump that succeeded, `scripts/prune.sh` keeps only the newest dump of each schema (`KEEP_DAILY=1`, `KEEP_WEEKLY=0`) and deletes the others: the server's dumps cover a failed database, and older dumps are kept off the server.
   A night whose dump fails deletes nothing; `scripts/prune.sh --dry-run <folder> 1 0` shows what it would delete.
   Older dumps are kept off the server, on rci (below).
-- rci copies the dumps every day with `scripts/pull-backups.sh`: rsync of the finished dumps only, a check that every schema's newest copy is at most 36 hours old (a missed nightly dump), then `prune.sh` on the copies; a failure is pushed to ntfy.
-  rci fetches, so the server holds no key to rci, and the key rci uses can only read the dump folder.
+- rci copies the dumps every night with `scripts/pull-backups.sh`: rsync of the finished dumps only, a check that every schema's newest copy is at most 36 hours old (a missed nightly dump), then `prune.sh` on the copies; a failure is pushed to ntfy.
+  After each dump, failed or not, the server's crontab line calls `ssh plystore-rci-trigger` (`PULL_TRIGGER`); rci runs only `scripts/submit-pull-backups.sh` for that key, which submits the copy as a short Slurm job (`cpufast`, 15 minutes).
+  Neither key can do more: the server's can only submit that job, and the job's can only read the dump folder.
   Set it up once:
   1. On rci: `ssh-keygen -t ed25519 -N '' -C plystore-backups-rci -f ~/.ssh/plystore_backups`, and in `~/.ssh/config`, above `Host *`: `Host plystore-backups`, `HostName kamino.jakubrada.com`, `User jr`, `IdentityFile ~/.ssh/plystore_backups`, `IdentitiesOnly yes`.
   2. On the server, one line in `~/.ssh/authorized_keys`: `restrict,command="/usr/bin/rrsync -ro /mnt/HC_Volume_103899209/plystore-backups" ` followed by the content of rci's `~/.ssh/plystore_backups.pub`.
   3. On rci: `git clone git@github:radajakub/plystore.git /mnt/personal/$USER/ply/plystore`, and `~/.config/plystore-backups.env` (mode 600) with `export NTFY_URL=...` and `export NTFY_TOPIC=...`.
   4. On rci, a first run by hand: `/mnt/personal/$USER/ply/plystore/scripts/pull-backups.sh --dry-run plystore-backups: /mnt/personal/$USER/plystore-backups 7 4`, then without `--dry-run`.
-  5. The daily run, e.g. 06:00 (after the server's 03:15 UTC dump): `. ~/.config/plystore-backups.env && /mnt/personal/$USER/ply/plystore/scripts/pull-backups.sh plystore-backups: /mnt/personal/$USER/plystore-backups 7 4 >> /mnt/personal/$USER/plystore-backups/pull.log 2>&1`, from `scrontab` (Slurm) or a crontab on the login node.
+  5. The trigger: on the server `ssh-keygen -t ed25519 -N '' -C plystore-rci-trigger -f ~/.ssh/plystore_rci_trigger`, and in its `~/.ssh/config`: `Host plystore-rci-trigger`, `HostName login2.rci.cvut.cz`, `User <rci user>`, `IdentityFile ~/.ssh/plystore_rci_trigger`, `IdentitiesOnly yes`.
+     On rci, one line in `~/.ssh/authorized_keys`: `restrict,command="/mnt/personal/<rci user>/ply/plystore/scripts/submit-pull-backups.sh /mnt/personal/<rci user>/plystore-backups 7 4" ` followed by the content of the server's `~/.ssh/plystore_rci_trigger.pub`.
+     Then `scripts/server.sh setup` on the server puts the trigger in the nightly line, and `ssh plystore-rci-trigger` there starts a copy by hand (`Submitted batch job …`; its output ends up in `pull.log` on rci).
 - A restore of a copy: `scripts/restore.sh` into a local Postgres (`make up`).
 - Postgres' settings are in the stack file (`command`: `shared_buffers`, `work_mem`, `maintenance_work_mem`, `effective_cache_size`), with a larger `/dev/shm` for parallel queries.
   `scripts/server.sh update-stack` applies the file with no job running: Postgres restarts and is down for a few seconds.

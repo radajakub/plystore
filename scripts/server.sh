@@ -30,12 +30,13 @@ SCHEMAS=(plybench plyagents)
 # what the nightly dump and backup-check hold: plystore's schemas and the other schemas of the database (plyservice's ops, the autonomous agent's auto
 # and plyagents_auto, the website's); plystore migrates and imports only SCHEMAS
 BACKUP_SCHEMAS=(plybench plyagents plyagents_auto ops auto website)
-# the dumps kept after each nightly dump (scripts/prune.sh): the newest of each of the last KEEP_DAILY days and of each of the last KEEP_WEEKLY weeks
+# the dumps kept after each nightly dump (scripts/prune.sh): the newest of each of the last KEEP_DAILY days and of each of the last KEEP_WEEKLY weeks;
+# only the newest, as the server's disk is paid for and older dumps are kept off the server (DEPLOY.md, "Backups and settings")
 # schemas written while backup-check runs (the autonomous agent's control, runs and transcripts): it compares their row counts only, as the rows
 # changed since the dump would differ (the nightly dump itself is one snapshot of each schema)
 LIVE_SCHEMAS=(auto)
-KEEP_DAILY=2
-KEEP_WEEKLY=1
+KEEP_DAILY=1
+KEEP_WEEKLY=0
 STORES=(plybench:plybench plybench_analysis:plybench plyagents:plyagents)
 # what runs keep in the store, per data folder; logs, review pages, provider batch state and experiments/exploration stay files; the testbed's runs
 # (plyagents-testbed: one folder per run beside reasoning/, its job logs), the archived results and the replays of the two-arm bandit are in it too

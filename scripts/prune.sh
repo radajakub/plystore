@@ -38,6 +38,8 @@ days_from_civil() {
 
 shopt -s nullglob
 dumps=("$folder"/*-????????T??????Z.dump)
+# nothing to prune (and bash 3.2 counts an empty array as unset under set -u)
+[ ${#dumps[@]} -gt 0 ] || exit 0
 schemas=$(for path in "${dumps[@]}"; do name=${path##*/}; echo "${name%-*}"; done | sort -u)
 
 for schema in $schemas; do

@@ -23,8 +23,8 @@ plystore/scripts/server.sh smoke     # the experiment benchmarks/store_smoke (4 
 ```
 
 Then plan and submit `plybench` / `benchmarks` / `store_smoke` through plyservice: it should finish with its log, report
-and record pushed and no result file in plydata, and `job_games` lists its 4 games. Copy the dumps off the server
-(laptop, by hand or from its crontab): `rsync -a kamino.jakubrada.com:/mnt/HC_Volume_103899209/plystore-backups/ ~/plystore-backups/`.
+and record pushed and no result file in plydata, and `job_games` lists its 4 games. Then set up the copies off the
+server (Backups and settings).
 
 `make deploy` ends with plyservice's checks: a failing one (the `store` check: a configuration that names no schema, no
 database URL, a database that does not answer, an environment without plystore) is printed with what to do, and jobs are
@@ -47,9 +47,18 @@ refused until it passes. A repository not cloned on the server is printed with t
 
 - The nightly dump holds every schema of the database: plystore's (`plybench`, `plyagents`) and the others (`plyagents_auto`, `ops`, `auto`, `website`; `BACKUP_SCHEMAS` in the script).
   `scripts/server.sh setup` writes its crontab line and, after asking, replaces an older one; `backup-check` restores and compares all of these schemas.
-- After a dump that succeeded, `scripts/prune.sh` keeps the newest dump of each of the last 2 days and of the last week before the current one (`KEEP_DAILY`, `KEEP_WEEKLY`) and deletes the others.
-  A night whose dump fails deletes nothing; `scripts/prune.sh --dry-run <folder> 2 1` shows what it would delete.
-  Copy the dumps off the server (the rsync line above) to keep older ones.
+- After a dump that succeeded, `scripts/prune.sh` keeps only the newest dump of each schema (`KEEP_DAILY=1`, `KEEP_WEEKLY=0`) and deletes the others: the server's dumps cover a failed database, and older dumps are kept off the server.
+  A night whose dump fails deletes nothing; `scripts/prune.sh --dry-run <folder> 1 0` shows what it would delete.
+  Older dumps are kept off the server, on rci (below).
+- rci copies the dumps every day with `scripts/pull-backups.sh`: rsync of the finished dumps only, a check that every schema's newest copy is at most 36 hours old (a missed nightly dump), then `prune.sh` on the copies; a failure is pushed to ntfy.
+  rci fetches, so the server holds no key to rci, and the key rci uses can only read the dump folder.
+  Set it up once:
+  1. On rci: `ssh-keygen -t ed25519 -N '' -C plystore-backups-rci -f ~/.ssh/plystore_backups`, and in `~/.ssh/config`, above `Host *`: `Host plystore-backups`, `HostName kamino.jakubrada.com`, `User jr`, `IdentityFile ~/.ssh/plystore_backups`, `IdentitiesOnly yes`.
+  2. On the server, one line in `~/.ssh/authorized_keys`: `restrict,command="/usr/bin/rrsync -ro /mnt/HC_Volume_103899209/plystore-backups" ` followed by the content of rci's `~/.ssh/plystore_backups.pub`.
+  3. On rci: `git clone git@github:radajakub/plystore.git /mnt/personal/$USER/ply/plystore`, and `~/.config/plystore-backups.env` (mode 600) with `export NTFY_URL=...` and `export NTFY_TOPIC=...`.
+  4. On rci, a first run by hand: `/mnt/personal/$USER/ply/plystore/scripts/pull-backups.sh --dry-run plystore-backups: /mnt/personal/$USER/plystore-backups 7 4`, then without `--dry-run`.
+  5. The daily run, e.g. 06:00 (after the server's 03:15 UTC dump): `. ~/.config/plystore-backups.env && /mnt/personal/$USER/ply/plystore/scripts/pull-backups.sh plystore-backups: /mnt/personal/$USER/plystore-backups 7 4 >> /mnt/personal/$USER/plystore-backups/pull.log 2>&1`, from `scrontab` (Slurm) or a crontab on the login node.
+  A restore of a copy: `scripts/restore.sh` into a local Postgres (`make up`).
 - Postgres' settings are in the stack file (`command`: `shared_buffers`, `work_mem`, `maintenance_work_mem`, `effective_cache_size`), with a larger `/dev/shm` for parallel queries.
   `scripts/server.sh update-stack` applies the file with no job running: Postgres restarts and is down for a few seconds.
 
@@ -117,4 +126,4 @@ needs `copy(postgres, files)` from Python (not yet a command). After `slim-plyda
 
 ## Later (you)
 
-- Copy the dumps off the server regularly: the server keeps only the last 2 days and 1 week (Backups and settings).
+- Set up the daily copy to rci (Backups and settings): the server keeps only the newest dump.
